@@ -1,0 +1,23 @@
+{
+  "identities": [
+    {
+      "name": "local",
+      "credentials": [
+        {
+          "accessKey": "any-key",
+          "secretKey": "any-secret"
+        }
+      ],
+      "actions": [
+        "Admin",
+        "Write"
+      ]
+    },
+    {
+      "name": "anonymous",
+      "actions": [
+        "Read"
+      ]
+    }
+  ]
+}

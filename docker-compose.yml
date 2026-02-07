@@ -1,0 +1,82 @@
+services:
+  db_plato_demo:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: plato_demo_dev
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  seaweedfs_plato_demo:
+    image: chrislusf/seaweedfs:latest
+    command: 'server -s3 -s3.config=/etc/seaweedfs/s3.json -dir=/data'
+    ports:
+      - "8333:8333"  # S3 API
+      - "9333:9333"  # Master
+      - "8888:8888"  # Filer
+      - "8080:8080"  # Volume
+    volumes:
+      - seaweedfs_data:/data
+      - ./seaweedfs-config.json:/etc/seaweedfs/s3.json:ro
+
+
+  app_plato_demo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: "ecto://postgres:postgres@db_plato_demo:5432/plato_demo_dev"
+      MIX_ENV: dev
+      PORT: 4500
+      # S3/SeaweedFS Configuration
+      S3_ENDPOINT: "http://localhost:8333"  # For browser-accessible URLs
+      S3_INTERNAL_ENDPOINT: "http://seaweedfs_plato_demo:8333"  # For server-side operations
+      S3_BUCKET: "plato-uploads"
+      AWS_ACCESS_KEY_ID: "any-key"
+      AWS_SECRET_ACCESS_KEY: "any-secret"
+      AWS_REGION: "us-east-1"
+    ports:
+      - "4500:4500"
+    depends_on:
+      db_plato_demo:
+        condition: service_healthy
+      seaweedfs_plato_demo:
+        condition: service_started
+    volumes:
+      - .:/app
+      - ../plato:/plato
+      - app_deps:/app/deps
+      - app_build:/app/_build
+    command: >
+      sh -c "
+        echo '=== Installing Hex and Rebar ===' &&
+        mix local.hex --force &&
+        mix local.rebar --force &&
+        echo '=== Getting dependencies ===' &&
+        mix deps.get &&
+        echo '=== Setting up demo app ===' &&
+        mix ecto.create &&
+        echo '=== Installing Plato migrations ===' &&
+        MIX_ENV=dev mix plato.install &&
+        echo '=== Running migrations ===' &&
+        mix ecto.migrate &&
+        echo '=== Waiting for SeaweedFS to be ready ===' &&
+        until curl -s http://seaweedfs_plato_demo:9333/cluster/status > /dev/null 2>&1; do echo 'Waiting for SeaweedFS master...'; sleep 2; done &&
+        sleep 5 &&
+        echo '=== Creating SeaweedFS bucket ===' &&
+        curl -X POST 'http://seaweedfs_plato_demo:8080/buckets' -H 'Content-Type: application/json' -d '{\"name\":\"plato-uploads\"}' || echo 'Bucket creation failed or already exists' &&
+        echo '=== Starting Phoenix server ===' &&
+        mix phx.server
+      "
+
+volumes:
+  postgres_data:
+  seaweedfs_data:
+  app_deps:
+  app_build:
